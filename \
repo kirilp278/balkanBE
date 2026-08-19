@@ -1,0 +1,189 @@
+from os.path import join
+import sqlite3
+import re
+
+
+def CharField(max_lenght):
+    return f'VARCHAR({max_lenght})'
+
+def IntField():
+    return f'INTEGER'
+
+class TableClass:
+    def __init__(self):
+        self.table_name = ""
+        self.table_parameters = {}
+        self.allowed_filters = {}
+
+    def execute_command(self, sql_command, data={}):
+        with sqlite3.connect("balkan.db") as connection:
+            cursor = connection.cursor()
+            if 'CREATE' in sql_command or 'INSERT' in sql_command:
+                try:
+                    cursor.execute(sql_command, data)
+                    connection.commit()
+                except sqlite3.IntegrityError as e:
+                    print("Database constraint violated:", e)
+                     
+                if 'RETURNING' in sql_command:
+                    return cursor.execute(f"SELECT * FROM {self.table_name} WHERE id = ?", cursor.fetchone()).fetchone()
+
+            elif 'SELECT' in sql_command:
+                return cursor.execute(sql_command, data).fetchall()
+
+    def create_table(self):
+        self.execute_command(f"""CREATE TABLE IF NOT EXISTS {self.table_name} ({', '.join([f"{field} {field_type}" for field, field_type in self.table_parameters.items()])}"""
+                                """,id INTEGER PRIMARY KEY);""")
+
+    def create(self, params):
+        # This filters the passed params in case some filed that isn't defined in
+        # the core model is present
+        params = {i: params[i] for i in self.table_parameters}
+        self.execute_command(f"""INSERT INTO {self.table_name} ({', '.join(params.keys())}) VALUES ({', '.join(f":{val}"for val in params.keys())}) RETURNING id;""", params)
+
+    def parse_value(self, val_str):
+        if type(val_str) == str:
+            val_str = val_str.strip()
+            
+            # 1. Booleans
+            if val_str.lower() == "true":
+                return True
+            if val_str.lower() == "false":
+                return False
+                
+            # 2. Null / None
+            if val_str.lower() in ("none", "null"):
+                return None
+                
+            # 3. Numbers (Ints & Floats)
+            try:
+                return float(val_str) if "." in val_str else int(val_str)
+            except ValueError:
+                pass
+
+            if val_str.startswith("?"):
+                val_str = f"%{val_str[1:]}%"
+                
+            # 4. Strip surrounding quotes if present ('Ben' or "Ben")
+            if (val_str.startswith('"') and val_str.endswith('"')) or (val_str.startswith("'") and val_str.endswith("'")):
+                return val_str[1:-1]
+                
+            # 5. Default to raw string
+        return val_str
+
+
+    def list(self, filters=None):
+        query = f"SELECT * FROM {self.table_name}"
+        operators = {
+                    "&": "AND",
+                    "||": "OR"
+                }
+        params = []
+        conditions = []
+
+        if filters and self.allowed_filters:
+            # pattern = r"\|\||&&|&|\||=>|<=|==|!=|=|>|<|\(|\)[^\s<>=!&|]+"
+            pattern = r'"[^"]*"|\'[^\']*\'|\|\||&&|&|\||=>|<=|==|!=|=|>|<|\(|\)|[^\s<>=!&|()]+'
+            filter_tokens = re.findall(pattern, filters)
+            print("Filter tokens: ", filter_tokens)
+            
+            for index ,token in enumerate(filter_tokens):
+                condition = f"{token}"
+                if token in ["=", "==", "!=", ">", "=>", "<", "<="]:
+                    value_id = index + 1 
+                    if filter_tokens[value_id].startswith("?"):
+                        condition = "LIKE ?"
+                    elif filter_tokens[value_id].startswith("[") and filter_tokens[value_id].endswith("]"):
+                        filter_tokens[value_id] = tuple(filter_tokens[value_id][1:-1].split(","))
+                        condition = "IN ?"
+                    else:
+                        condition += " ?"
+                    filter_tokens[value_id] = self.parse_value(filter_tokens[value_id])
+                    params.append(filter_tokens.pop(value_id))
+
+                elif token in operators:
+                    condition = operators[token] 
+
+                elif token not in ["(", ")"]:
+                    if token not in self.allowed_filters:
+                        print(f"{token} isn't allowed to be filtered")
+                        conditions = None
+                        break
+
+                conditions.append(condition)
+
+            
+            if conditions:
+                query += " WHERE " + " ".join(conditions)
+            query = f"{query};"
+            print("params: ", params)
+            print(query)
+            return self.execute_command(query, params)
+
+
+
+        # return self.execute_command(query, params)
+
+        
+
+class Test(TableClass):
+    def __init__(self, table_name, table_parameters, allowed_filters):
+        super().__init__()
+        self.table_name = table_name
+        self.table_parameters = table_parameters
+        self.allowed_filters = allowed_filters
+
+
+c = Test("filter_test", 
+         {'name': CharField(20),
+          'age': IntField(),
+          'profasion': CharField(20),
+          },
+         ["name", "age", "profasion"]
+         )
+# c.list("name='Be=n'&age=>1&profasion==['BE','AE']&(name='K'||age==2)")
+# c.list("name=?Ben&age=>5&profasion==['a','v']")
+print(c.list("name=?Mi&profasion==['car']"))
+# c.create_table()
+#
+# c.create({
+#     "name": "Joe",
+#     "age": 15,
+#     "profasion": "truck"
+#
+#
+#     })
+#
+# c.create({
+#     "name": "Joe",
+#     "age": 8,
+#     "profasion": "car"
+#
+#
+#     })
+#
+#
+# c.create({
+#     "name": "Mike",
+#     "age": 18,
+#     "profasion": "truck"
+#
+#
+#     })
+#
+# c.create({
+#     "name": "Mill",
+#     "age": 7,
+#     "profasion": "car"
+#
+#
+#     })
+# a = Test("text", {"field": CharField(20)})
+# b = Test("test_row_fetch_1", {"test_field": CharField(20)})
+# # a.create_table()
+# # b.create_table()
+#
+# params = {
+#             "field": "TESTROW",
+#         }
+#s a.create(params)
