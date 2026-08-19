@@ -3,12 +3,6 @@ import sqlite3
 import re
 
 
-def CharField(max_lenght):
-    return f'VARCHAR({max_lenght})'
-
-def IntField():
-    return f'INTEGER'
-
 class TableClass:
     def __init__(self):
         self.table_name = ""
@@ -181,9 +175,9 @@ class Test(TableClass):
         self.allowed_filters = self.validate_filters(allowed_filters) 
 
 c = Test("filter_test", 
-         {'name': CharField(20),
-          'age': IntField(),
-          'profasion': CharField(20),
+         {'name': "VARCHAR(20)",
+          'age': "INTEGER", 
+          'profasion': "VARCHAR(20)"
           },
          ["name", "age", "profasion"]
          )
