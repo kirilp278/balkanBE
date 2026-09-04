@@ -88,3 +88,4 @@ if __name__ != "__main__":
             tcp_server.stop_server() if input("Type <stop> to stop the server\n") else None
         except KeyboardInterrupt:
             tcp_server.stop_server()
+

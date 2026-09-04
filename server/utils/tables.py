@@ -1,36 +1,55 @@
 from os.path import join
+
+from server.settings import DATABASES
+# import server.settings as settings
 import sqlite3
 import re
 
+from server.utils import database
+
 
 class TableClass:
-    def __init__(self):
-        self.table_name = ""
-        self.table_parameters = {}
-        self.allowed_filters = {}
+    def __init__(self, table_name="", table_parameters={}, allowed_filters={}, database="default"):
+        self.table_name = table_name 
+        self.table_parameters = table_parameters 
+        self.allowed_filters = allowed_filters 
+        self.database = self.check_database(database) 
 
+    def check_database(self, database):
+        try:
+            return DATABASES[database]
+        except KeyError:
+            print(f"Error while creating table: {self.table_name}!")
+            raise KeyError(f"{database} isn't defined inside settings.DATABASES")
+
+    def check_for_unknownfields(self, data):
+        unknown_fields = set(data) - set(self.table_parameters)
+        if unknown_fields:
+            raise ValueError(f"Unknown fields present: {unknown_fields}")
 
     # This function is designed keep all the query execution logic inside one place
-    def execute_command(self, sql_command, data={}):
-        with sqlite3.connect("balkan.db") as connection:
+    def execute_command(self, sql_command, data=None, fetch=None):
+        with sqlite3.connect(self.database) as connection:
+            connection.row_factory = sqlite3.Row
             cursor = connection.cursor()
-            if 'CREATE' in sql_command or 'INSERT' in sql_command or 'UPDATE' in sql_command:
-                try:
-                    cursor.execute(sql_command, data)
-                except sqlite3.IntegrityError as e:
-                    return f"Database constraint violated: {e}"
+            try:
+                cursor.execute(sql_command, data if data else {})
 
-                if 'RETURNING' in sql_command:
-                    returned_id = cursor.fetchone()
-                    if returned_id:
-                        return cursor.execute(f"SELECT * FROM {self.table_name} WHERE id = ?", returned_id).fetchone()
-                    else:
-                        return "The passed id doesn't exist!"
-                
+                row = None
+                if fetch == "one":
+                    row = cursor.fetchone()
+                if fetch == "all":
+                    row = cursor.fetchall()
+
+                return dict(row) if row else None 
+
+            except sqlite3.IntegrityError as e:
+                connection.rollback()
+                return f"Database constraint violated: {e}"
+            
+            finally:
                 connection.commit()
-
-            elif 'SELECT' in sql_command:
-                return cursor.execute(sql_command, data).fetchall()
+                cursor.close()
 
     # Creates the table 
     def create_table(self):
@@ -39,11 +58,10 @@ class TableClass:
 
     # Creates an instance in the table by passed values and returns the created insatance
     def create(self, data):
-        # This filters the passed data in case some filed that isn't defined in
-        # the core model is present
+        self.check_for_unknownfields(data)
+        # Orders the data dict
         data = {i: data[i] for i in self.table_parameters}
-        print(f"""INSERT INTO {self.table_name} ({', '.join(data.keys())}) VALUES ({', '.join(f":{val}"for val in data.keys())}) RETURNING id;""", data)
-        self.execute_command(f"""INSERT INTO {self.table_name} ({', '.join(data.keys())}) VALUES ({', '.join(f":{val}"for val in data.keys())}) RETURNING id;""", data)
+        return self.execute_command(f"""INSERT INTO {self.table_name} ({', '.join(data.keys())}) VALUES ({', '.join(f":{val}"for val in data.keys())}) RETURNING *;""", data, fetch="one")
  
 
     # Filters the passed by the user allowed_filters by if they exist as table parameters
@@ -114,7 +132,8 @@ class TableClass:
         conditions = []
 
         if filters and self.allowed_filters:
-            pattern = r'"[^"]*"|\'[^\']*\'|\|\||&&|&|\||=>|<=|==|!=|=|>|<|\(|\)|[^\s<>=!&|()]+'
+            # pattern = r'"[^"]*"|\'[^\']*\'|\|\||&&|&|\||=>|<=|==|!=|=|>|<|\(|\)|[^\s<>=!&|()]+'
+            pattern = r'"[^"]*"|\'[^\']*\'|\|\||&&|&|\||>=|<=|==|!=|=|>|<|\(|\)|[^\s<>=!&|()]+'
             filter_tokens = re.findall(pattern, filters)
             print("Filter tokens: ", filter_tokens)
             
@@ -159,30 +178,11 @@ class TableClass:
         return self.execute_command(f"{query};", data)
 
     def update(self, insatance_id, data):
+        self.check_for_unknownfields(data)       
         data = {i: data[i] for i in data if i in list(self.table_parameters.keys())}
-        query = f"""UPDATE {self.table_name} SET {', '.join(f"{i} = ?" for i in data)} WHERE id = ? RETURNING id;"""
+        if not data:
+            raise ValueError("No valid fields ware provided")
+        query = f"""UPDATE {self.table_name} SET {', '.join(f"{i} = ?" for i in data)} WHERE id = ? RETURNING *;"""
         data["id"] = insatance_id
         return self.execute_command(query, tuple(data.values()))
 
-
-        
-
-class Test(TableClass):
-    def __init__(self, table_name, table_parameters, allowed_filters):
-        super().__init__()
-        self.table_name = table_name
-        self.table_parameters = table_parameters
-        self.allowed_filters = self.validate_filters(allowed_filters) 
-
-c = Test("filter_test", 
-         {'name': "VARCHAR(20)",
-          'age': "INTEGER", 
-          'profasion': "VARCHAR(20)"
-          },
-         ["name", "age", "profasion"]
-         )
-
-
-# print(c.list(f"name=?Mi&profasion==[{','.join(['b','a'])}]"))
-# c.create({"name": "Ben", "age":15, "profasion": "Minar"})
-print(c.update(1, {"name": "1", "age": 16}))
